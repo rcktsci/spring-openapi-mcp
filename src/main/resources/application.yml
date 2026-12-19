@@ -1,0 +1,17 @@
+spring:
+  application:
+    name: spring-openapi-mcp
+    version: @project.version@
+  main.banner-mode: off
+  config:
+    import:
+      - optional:file:./config.yml
+  ai:
+    mcp:
+      server:
+        name: spring-openapi-mcp
+        version: @project.version@
+        type: sync
+        protocol: MODERN
+        modern:
+          mcp-endpoint: /mcp

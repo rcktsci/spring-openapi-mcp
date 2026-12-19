@@ -1,0 +1,17 @@
+openapi:
+  servers:
+    - name: petstore
+      spec: classpath:petstore.json
+      base-url: http://localhost:${stub.port}
+      static-headers:
+        X-Client: openapi-mcp
+    - name: petstore-status
+      spec: classpath:petstore.json
+      base-url: http://localhost:${stub.port}
+      include-paths:
+        - /pet/findByStatus
+  auth-tokens:
+    token-a:
+      - petstore
+    token-b:
+      - petstore-status
