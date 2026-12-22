@@ -1,11 +1,30 @@
-name: Build and Push Docker Image
+name: Build, Test and Push Docker Images
 
 on:
   push:
     branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
 
 jobs:
-  build:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25'
+          distribution: temurin
+          cache: maven
+
+      - name: Build and test with Maven
+        run: ./mvnw clean verify
+
+  docker-jvm:
+    needs: test
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -21,8 +40,8 @@ jobs:
           distribution: temurin
           cache: maven
 
-      - name: Build with Maven
-        run: ./mvnw clean verify
+      - name: Build jar
+        run: ./mvnw package -DskipTests
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
@@ -35,9 +54,58 @@ jobs:
         id: date
         run: echo "tag=$(date +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push Docker image
+      - name: Build and push JVM image
         uses: docker/build-push-action@v7
         with:
           context: .
           push: true
           tags: ghcr.io/rcktsci/spring-openapi-mcp:${{ steps.date.outputs.tag }}
+
+  docker-native:
+    needs: test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate date tag
+        id: date
+        run: echo "tag=$(date +'%Y-%m-%d')" >> "$GITHUB_OUTPUT"
+
+      - name: Build native image
+        run: docker build -f Dockerfile.native -t ghcr.io/rcktsci/spring-openapi-mcp:${{ steps.date.outputs.tag }}-native .
+
+      - name: Smoke test native image
+        run: |
+          printf 'openapi:\n  auth-tokens:\n    smoke:\n      - smoke\n' > /tmp/config.yml
+          docker run -d --name native-smoke -p 8080:8080 \
+            -v /tmp/config.yml:/application/config.yml:ro \
+            ghcr.io/rcktsci/spring-openapi-mcp:${{ steps.date.outputs.tag }}-native
+          for i in $(seq 1 30); do
+            if curl -sf -X POST http://localhost:8080/mcp \
+                -H 'Content-Type: application/json' \
+                -H 'Accept: application/json, text/event-stream' \
+                -H 'Mcp-Method: tools/list' \
+                -H 'MCP-Protocol-Version: 2026-07-28' \
+                -H 'Authorization: Bearer smoke' \
+                -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{},"io.modelcontextprotocol/clientInfo":{"name":"ci","version":"0"}}}}'; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs native-smoke
+          exit 1
+
+      - name: Push native image
+        run: docker push ghcr.io/rcktsci/spring-openapi-mcp:${{ steps.date.outputs.tag }}-native
